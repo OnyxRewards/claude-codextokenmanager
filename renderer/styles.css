@@ -1,0 +1,178 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #0d1117;
+  --bg-2: #161b22;
+  --bg-3: #1f2630;
+  --fg: #e6edf3;
+  --muted: #8b949e;
+  --border: #30363d;
+  --claude: #d97757;
+  --codex: #4ade80;
+  --accent: #58a6ff;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand h1 { font-size: 16px; font-weight: 600; letter-spacing: 0.2px; }
+.logo {
+  width: 24px; height: 24px; border-radius: 6px;
+  background: linear-gradient(135deg, var(--claude), var(--codex));
+}
+
+.status { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--muted); transition: background .3s;
+}
+.dot.live { background: var(--codex); box-shadow: 0 0 8px var(--codex); }
+
+main {
+  flex: 1;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1200px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.row:has(.wide) { grid-template-columns: 1fr; }
+
+.card {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+.card.wide { width: 100%; }
+
+.card.claude { border-top: 3px solid var(--claude); }
+.card.codex  { border-top: 3px solid var(--codex); }
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.card-head h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+
+.tag {
+  font-size: 11px;
+  background: var(--bg-3);
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+.big {
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0 8px;
+}
+
+.breakdown {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  font-size: 11px; color: var(--muted);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  margin-bottom: 8px;
+}
+.breakdown span b { color: var(--fg); font-weight: 600; }
+
+.meta {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 24px;
+}
+.today-grid .label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.claude-fg { color: var(--claude) !important; }
+.codex-fg  { color: var(--codex)  !important; }
+
+.toggles { display: flex; gap: 4px; }
+.toggle {
+  background: var(--bg-3);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.toggle.active { color: var(--fg); background: var(--bg); border-color: var(--accent); }
+
+.chart {
+  height: 240px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.legend {
+  display: flex; gap: 18px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.sw {
+  display: inline-block;
+  width: 10px; height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.claude-bg { background: var(--claude); }
+.codex-bg  { background: var(--codex); }
+
+.muted { color: var(--muted); }
+
+footer {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+  display: flex; gap: 10px; align-items: center;
+}
+footer code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--accent);
+  word-break: break-all;
+}

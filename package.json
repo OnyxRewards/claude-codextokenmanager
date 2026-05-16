@@ -1,0 +1,44 @@
+{
+  "name": "token-monitor",
+  "version": "0.1.0",
+  "description": "Live token usage monitor for Claude Code and Codex CLI",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "icon": "powershell -ExecutionPolicy Bypass -File scripts/make-icon.ps1 && node scripts/make-ico.js",
+    "build": "electron-builder --win --x64"
+  },
+  "author": "ashle",
+  "license": "MIT",
+  "dependencies": {
+    "chokidar": "^4.0.1",
+    "sql.js": "^1.11.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
+    "png-to-ico": "^3.0.1"
+  },
+  "build": {
+    "appId": "com.ashle.token-monitor",
+    "productName": "Token Monitor",
+    "files": [
+      "main.js",
+      "preload.js",
+      "watcher.js",
+      "renderer/**/*",
+      "node_modules/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/sql.js/dist/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    }
+  }
+}

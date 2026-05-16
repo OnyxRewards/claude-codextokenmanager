@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>Token Monitor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo"></div>
+      <h1>Token Monitor</h1>
+    </div>
+    <div class="status">
+      <span id="lastUpdate" class="muted">waiting…</span>
+      <span id="liveDot" class="dot"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="row">
+      <article class="card claude">
+        <div class="card-head">
+          <h2>Claude — current session</h2>
+          <span class="tag" id="claudeModel">—</span>
+        </div>
+        <div class="big" id="claudeTokens">0</div>
+        <div class="breakdown" id="claudeBreakdown"></div>
+        <div class="meta" id="claudeMeta">no active session</div>
+      </article>
+
+      <article class="card codex">
+        <div class="card-head">
+          <h2>Codex — current session</h2>
+          <span class="tag" id="codexModel">—</span>
+        </div>
+        <div class="big" id="codexTokens">0</div>
+        <div class="breakdown" id="codexBreakdown"></div>
+        <div class="meta" id="codexMeta">no active session</div>
+      </article>
+    </section>
+
+    <section class="row">
+      <article class="card today wide">
+        <div class="card-head">
+          <h2>Today</h2>
+          <span class="tag" id="todayDate">—</span>
+        </div>
+        <div class="today-grid">
+          <div>
+            <div class="label claude-fg">Claude</div>
+            <div class="big" id="todayClaude">0</div>
+          </div>
+          <div>
+            <div class="label codex-fg">Codex</div>
+            <div class="big" id="todayCodex">0</div>
+          </div>
+          <div>
+            <div class="label">Total</div>
+            <div class="big" id="todayTotal">0</div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="row">
+      <article class="card chart-card wide">
+        <div class="card-head">
+          <h2>Daily usage</h2>
+          <div class="toggles">
+            <button class="toggle active" data-range="7">7d</button>
+            <button class="toggle" data-range="30">30d</button>
+          </div>
+        </div>
+        <div id="chart" class="chart"></div>
+        <div class="legend">
+          <span><i class="sw claude-bg"></i> Claude</span>
+          <span><i class="sw codex-bg"></i> Codex</span>
+        </div>
+      </article>
+    </section>
+
+    <footer>
+      <span class="muted">Watching:</span>
+      <code id="paths"></code>
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
