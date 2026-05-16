@@ -1,7 +1,71 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { TokenWatcher } = require('./watcher');
+
+function loadSettings() {
+  try {
+    const userData = app.getPath('userData');
+    const p = path.join(userData, 'settings.json');
+    if (!fs.existsSync(p)) return {};
+    return JSON.parse(fs.readFileSync(p, 'utf-8'));
+  } catch (e) {
+    console.error('[main] settings load fail', e.message);
+    return {};
+  }
+}
+
+function saveSettings(patch) {
+  try {
+    const userData = app.getPath('userData');
+    fs.mkdirSync(userData, { recursive: true });
+    const p = path.join(userData, 'settings.json');
+    const current = loadSettings();
+    const next = { ...current, ...patch };
+    fs.writeFileSync(p, JSON.stringify(next, null, 2));
+    return next;
+  } catch (e) {
+    console.error('[main] settings save fail', e.message);
+    return {};
+  }
+}
+
+function fmt(n) {
+  if (n >= 1000) return (n / 1000).toFixed(0) + 'k';
+  return String(n);
+}
+
+function fireWarning(evt) {
+  const toolName = evt.tool === 'claude' ? 'Claude Code' : 'Codex';
+  const action = evt.suggest === 'clear' ? 'clear the conversation' : 'compact the conversation';
+  const project = evt.cwd ? path.basename(evt.cwd) : 'unknown';
+  const title = evt.level === 'critical'
+    ? `${toolName} (${project}) — CRITICAL ${fmt(evt.contextTokens)} tokens`
+    : `${toolName} (${project}) — ${fmt(evt.contextTokens)} tokens`;
+  const body = `Consider running /${evt.suggest} to ${action}.`;
+  try {
+    if (Notification.isSupported()) {
+      const n = new Notification({
+        title,
+        body,
+        icon: loadIcon(64),
+        urgency: evt.level === 'critical' ? 'critical' : 'normal',
+        silent: false,
+      });
+      n.on('click', () => showWindow());
+      n.show();
+    }
+    if (tray) {
+      tray.displayBalloon({
+        title,
+        content: body,
+        iconType: evt.level === 'critical' ? 'error' : 'warning',
+      });
+    }
+  } catch (e) {
+    console.error('[main] notify fail', e.message);
+  }
+}
 
 let mainWindow = null;
 let tray = null;
@@ -131,6 +195,11 @@ function enforceAutostart() {
   }
 }
 
+// Required for Windows native toast notifications to display.
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.ashle.token-monitor');
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -145,11 +214,18 @@ if (!gotLock) {
     createWindow(hidden);
     createTray();
 
-    watcher = new TokenWatcher();
+    const userSettings = loadSettings();
+    watcher = new TokenWatcher(userSettings);
     watcher.on('update', (snap) => {
       lastSnapshot = snap;
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
         mainWindow.webContents.send('snapshot', snap);
+      }
+    });
+    watcher.on('warn', (evt) => {
+      fireWarning(evt);
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('warning', evt);
       }
     });
     watcher.start();
@@ -167,6 +243,42 @@ if (!gotLock) {
     return app.getLoginItemSettings({ args }).openAtLogin;
   });
   ipcMain.handle('open-external', (_e, url) => shell.openExternal(url));
+
+  ipcMain.handle('get-settings', () => {
+    const stored = loadSettings();
+    return {
+      warnEnabled: stored.warnEnabled !== false,
+      warnAt: stored.warnAt ?? 150_000,
+      criticalAt: stored.criticalAt ?? 180_000,
+      activeOnlyMs: stored.activeOnlyMs ?? 10 * 60 * 1000,
+      globalCooldownMs: stored.globalCooldownMs ?? 60_000,
+    };
+  });
+  ipcMain.handle('set-settings', (_e, patch) => {
+    const cleaned = {};
+    if (typeof patch.warnEnabled === 'boolean') cleaned.warnEnabled = patch.warnEnabled;
+    if (Number.isFinite(patch.warnAt)) cleaned.warnAt = Math.max(1000, Math.floor(patch.warnAt));
+    if (Number.isFinite(patch.criticalAt)) cleaned.criticalAt = Math.max(1000, Math.floor(patch.criticalAt));
+    if (Number.isFinite(patch.activeOnlyMs)) cleaned.activeOnlyMs = Math.max(0, Math.floor(patch.activeOnlyMs));
+    if (Number.isFinite(patch.globalCooldownMs)) cleaned.globalCooldownMs = Math.max(0, Math.floor(patch.globalCooldownMs));
+    const saved = saveSettings(cleaned);
+    if (watcher) watcher.setConfig(cleaned);
+    return saved;
+  });
+  ipcMain.handle('test-notification', () => {
+    fireWarning({
+      tool: 'claude',
+      sessionId: 'test',
+      level: 'warn',
+      contextTokens: 150_000,
+      threshold: 150_000,
+      model: 'test',
+      cwd: process.cwd(),
+      at: Date.now(),
+      suggest: 'compact',
+    });
+    return true;
+  });
 
   app.on('window-all-closed', (e) => {
     if (process.platform !== 'darwin') {

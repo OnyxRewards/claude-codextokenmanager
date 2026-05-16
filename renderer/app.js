@@ -31,12 +31,14 @@ function render(snap) {
       <span>cache-r <b>${fmt(c.cacheRead)}</b></span>
       <span>cache-w <b>${fmt(c.cacheCreate)}</b></span>
     `;
+    updateCtxBar('claude', c.contextTokens || 0, snap.config);
     const ago = humanAgo(c.lastTs);
     el('claudeMeta').textContent = `${c.cwd || ''} · ${ago}`;
     el('claudeMeta').title = c.cwd || '';
   } else {
     el('claudeTokens').textContent = '0';
     el('claudeBreakdown').innerHTML = '';
+    updateCtxBar('claude', 0, snap.config);
     el('claudeMeta').textContent = 'no active session';
   }
 
@@ -46,14 +48,19 @@ function render(snap) {
     el('codexTokens').textContent = fmt(x.tokens);
     el('codexModel').textContent = x.model || '—';
     el('codexBreakdown').innerHTML = `<span>thread <b>${(x.threadId || '').slice(0, 8)}</b></span>`;
+    updateCtxBar('codex', x.tokens || 0, snap.config);
     const ago = humanAgo(x.updated_at);
     el('codexMeta').textContent = `${x.cwd || ''} · ${ago}`;
     el('codexMeta').title = x.cwd || '';
   } else {
     el('codexTokens').textContent = '0';
     el('codexBreakdown').innerHTML = '';
+    updateCtxBar('codex', 0, snap.config);
     el('codexMeta').textContent = 'no active session';
   }
+
+  if (snap.config) syncSettings(snap.config);
+  if (snap.recentWarnings) renderWarnings(snap.recentWarnings);
 
   // Today
   el('todayDate').textContent = snap.today.day;
@@ -213,9 +220,101 @@ window.addEventListener('resize', () => {
   if (currentSnapshot) drawChart(currentSnapshot.days, currentRange);
 });
 
+function updateCtxBar(tool, tokens, config) {
+  const fillId = tool === 'claude' ? 'claudeCtxFill' : 'codexCtxFill';
+  const textId = tool === 'claude' ? 'claudeCtxText' : 'codexCtxText';
+  const fillEl = el(fillId);
+  const textEl = el(textId);
+  if (!fillEl || !textEl) return;
+  const warnAt = (config && config.warnAt) || 150000;
+  const criticalAt = (config && config.criticalAt) || 180000;
+  const pct = Math.min(100, (tokens / criticalAt) * 100);
+  fillEl.style.width = pct + '%';
+  fillEl.classList.remove('warn', 'critical');
+  if (tokens >= criticalAt) fillEl.classList.add('critical');
+  else if (tokens >= warnAt) fillEl.classList.add('warn');
+  else if (tool === 'codex') fillEl.classList.add('codex');
+  textEl.textContent = fmt(tokens) + ' / ' + fmt(criticalAt);
+}
+
+function syncSettings(cfg) {
+  const enabled = el('warnEnabled');
+  const warnAt = el('warnAt');
+  const critAt = el('criticalAt');
+  const actMin = el('activeOnlyMin');
+  const coolSec = el('cooldownSec');
+  if (document.activeElement !== enabled) enabled.checked = !!cfg.warnEnabled;
+  if (document.activeElement !== warnAt) warnAt.value = cfg.warnAt;
+  if (document.activeElement !== critAt) critAt.value = cfg.criticalAt;
+  if (actMin && document.activeElement !== actMin && cfg.activeOnlyMs !== undefined) {
+    actMin.value = Math.round(cfg.activeOnlyMs / 60000);
+  }
+  if (coolSec && document.activeElement !== coolSec && cfg.globalCooldownMs !== undefined) {
+    coolSec.value = Math.round(cfg.globalCooldownMs / 1000);
+  }
+}
+
+function renderWarnings(list) {
+  const feed = el('warningsFeed');
+  if (!list || list.length === 0) {
+    feed.innerHTML = '<div class="muted small">No warnings yet. The app will notify when a session\'s context approaches your threshold.</div>';
+    return;
+  }
+  feed.innerHTML = list.map((w) => `
+    <div class="warn-item ${w.level === 'critical' ? 'critical' : ''}">
+      <span class="pill">${w.level}</span>
+      <div class="body">
+        <b>${w.tool === 'claude' ? 'Claude' : 'Codex'}</b>
+        — ${fmt(w.contextTokens)} tokens
+        — suggest <code>/${w.suggest}</code>
+        <div class="muted small">${escapeHtml(w.cwd || '')}</div>
+      </div>
+      <span class="when">${humanAgo(w.at)}</span>
+    </div>
+  `).join('');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[c]);
+}
+
+// Settings handlers
+el('warnEnabled').addEventListener('change', (e) => {
+  window.api.setSettings({ warnEnabled: e.target.checked });
+});
+let saveTimer = null;
+function debouncedSettingsPatch(patch) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => window.api.setSettings(patch), 400);
+}
+el('warnAt').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  if (Number.isFinite(v)) debouncedSettingsPatch({ warnAt: v });
+});
+el('criticalAt').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  if (Number.isFinite(v)) debouncedSettingsPatch({ criticalAt: v });
+});
+el('activeOnlyMin').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  if (Number.isFinite(v)) debouncedSettingsPatch({ activeOnlyMs: v * 60000 });
+});
+el('cooldownSec').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  if (Number.isFinite(v)) debouncedSettingsPatch({ globalCooldownMs: v * 1000 });
+});
+el('testNotif').addEventListener('click', () => window.api.testNotification());
+
 // IPC wire-up
 window.api.onSnapshot(render);
+window.api.onWarning(() => {
+  // Trigger a brief visual pulse on the live dot.
+  setLiveDot();
+});
 window.api.getSnapshot().then(render);
+window.api.getSettings().then((cfg) => syncSettings(cfg));
 
 // "current session" ago string should update even without new events
 setInterval(() => {

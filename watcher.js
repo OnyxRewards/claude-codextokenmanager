@@ -27,9 +27,23 @@ function sumClaudeUsage(u) {
        + (u.cache_read_input_tokens || 0);
 }
 
+const DEFAULT_CONFIG = {
+  warnEnabled: true,
+  warnAt: 150_000,
+  criticalAt: 180_000,
+  // Only fire for sessions touched within this window (ms). Old sessions stay silent.
+  activeOnlyMs: 10 * 60 * 1000,
+  // Minimum gap between any two toast notifications (ms). Excess events still logged in feed.
+  globalCooldownMs: 60_000,
+  // Rearm only when context falls to this fraction of warnAt. Avoids false rearm
+  // from a single low-cache message; requires a real /compact to drop below this.
+  rearmFraction: 0.5,
+};
+
 class TokenWatcher extends EventEmitter {
-  constructor() {
+  constructor(config = {}) {
     super();
+    this.config = { ...DEFAULT_CONFIG, ...config };
     this.claudeFileOffsets = new Map();
     this.claudeSessions = new Map();
     this.codexThreads = new Map();
@@ -37,12 +51,26 @@ class TokenWatcher extends EventEmitter {
     this.daily = { claude: new Map(), codex: new Map() };
     this.lastEmit = 0;
     this.emitTimer = null;
+    // Per-session warn state: key = "tool:id", value = {warn:bool, critical:bool}
+    this.warnState = new Map();
+    // Recent warnings: capped list, newest first
+    this.recentWarnings = [];
+    // Initial scan suppresses notifications (so we don't blast for historical sessions)
+    this._initialDone = false;
+    // Global throttle: timestamp of last emitted warn
+    this._lastWarnAt = 0;
+  }
+
+  setConfig(patch) {
+    this.config = { ...this.config, ...patch };
+    this._scheduleEmit(true);
   }
 
   async start() {
     this._scanClaudeAll();
     await this._initSql();
     this._scanCodex(true);
+    this._initialDone = true;
 
     if (fs.existsSync(CLAUDE_PROJECTS)) {
       this.watcher = chokidar.watch(path.join(CLAUDE_PROJECTS, '**', '*.jsonl'), {
@@ -155,7 +183,7 @@ class TokenWatcher extends EventEmitter {
     const dk = dayKey(ts);
     this.daily.claude.set(dk, (this.daily.claude.get(dk) || 0) + delta);
 
-    const sess = this.claudeSessions.get(sid) || { tokens: 0, model: null, cwd: null, lastTs: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheCreate: 0 };
+    const sess = this.claudeSessions.get(sid) || { tokens: 0, model: null, cwd: null, lastTs: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheCreate: 0, contextTokens: 0 };
     sess.tokens += delta;
     sess.inputTokens += (msg.usage.input_tokens || 0);
     sess.outputTokens += (msg.usage.output_tokens || 0);
@@ -164,7 +192,74 @@ class TokenWatcher extends EventEmitter {
     sess.model = msg.model || sess.model;
     sess.cwd = obj.cwd || sess.cwd;
     if (ts > sess.lastTs) sess.lastTs = ts;
+    // Effective context size sent on THIS turn = input + cache_creation + cache_read.
+    // Output is not part of the next-turn prompt, so excluded.
+    sess.contextTokens = (msg.usage.input_tokens || 0)
+                       + (msg.usage.cache_creation_input_tokens || 0)
+                       + (msg.usage.cache_read_input_tokens || 0);
     this.claudeSessions.set(sid, sess);
+    this._checkWarn('claude', sid, sess.contextTokens, {
+      model: sess.model, cwd: sess.cwd, lastTs: sess.lastTs,
+    });
+  }
+
+  _checkWarn(tool, id, contextTokens, meta) {
+    if (!this.config.warnEnabled) return;
+    const key = `${tool}:${id}`;
+    const state = this.warnState.get(key) || { warn: false, critical: false };
+    const { warnAt, criticalAt, activeOnlyMs, globalCooldownMs, rearmFraction } = this.config;
+    const rearmAt = warnAt * rearmFraction;
+
+    // Rearm: real /compact or /clear (context fell well below warnAt).
+    if (contextTokens < rearmAt) {
+      if (state.warn || state.critical) {
+        state.warn = false;
+        state.critical = false;
+        this.warnState.set(key, state);
+      }
+      return;
+    }
+
+    let fired = null;
+    if (contextTokens >= criticalAt && !state.critical) {
+      state.critical = true;
+      state.warn = true;
+      fired = 'critical';
+    } else if (contextTokens >= warnAt && !state.warn) {
+      state.warn = true;
+      fired = 'warn';
+    }
+    this.warnState.set(key, state);
+    if (!fired || !this._initialDone) return;
+
+    // Filter: only fire for sessions touched recently.
+    const lastTs = meta.lastTs || 0;
+    if (activeOnlyMs > 0 && lastTs > 0 && Date.now() - lastTs > activeOnlyMs) return;
+
+    const evt = {
+      tool,
+      sessionId: id,
+      level: fired,
+      contextTokens,
+      threshold: fired === 'critical' ? criticalAt : warnAt,
+      model: meta.model || null,
+      cwd: meta.cwd || null,
+      at: Date.now(),
+      suggest: fired === 'critical' ? 'clear' : 'compact',
+    };
+    // Always record in feed (so user can see history)
+    this.recentWarnings.unshift(evt);
+    if (this.recentWarnings.length > 20) this.recentWarnings.length = 20;
+    this._scheduleEmit(true);
+
+    // Global cooldown: suppress toast if too soon after previous.
+    const now = Date.now();
+    if (now - this._lastWarnAt < globalCooldownMs) {
+      evt.throttled = true;
+      return;
+    }
+    this._lastWarnAt = now;
+    this.emit('warn', evt);
   }
 
   async _initSql() {
@@ -224,6 +319,11 @@ class TokenWatcher extends EventEmitter {
         changed = true;
       }
       this.codexLastTokens.set(r.id, tokens);
+      if (!initial && delta > 0) {
+        this._checkWarn('codex', r.id, tokens, {
+          model: r.model, cwd: r.cwd, lastTs: updatedMs,
+        });
+      }
     }
     if (changed && !initial) this._scheduleEmit(false);
   }
@@ -267,6 +367,14 @@ class TokenWatcher extends EventEmitter {
         claudeSessions: this.claudeSessions.size,
         codexThreads: this.codexThreads.size,
       },
+      config: {
+        warnEnabled: this.config.warnEnabled,
+        warnAt: this.config.warnAt,
+        criticalAt: this.config.criticalAt,
+        activeOnlyMs: this.config.activeOnlyMs,
+        globalCooldownMs: this.config.globalCooldownMs,
+      },
+      recentWarnings: this.recentWarnings.slice(0, 10),
     };
   }
 }
